@@ -1,0 +1,913 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MGIT Power Monitoring and Correction System</title>
+  <style>
+    :root{
+      --primary:#2980b9;
+      --primary-hover:#3498db;
+      --card-shadow:rgba(0,0,0,0.10);
+      --inductive-yellow:#F7C300;
+      --energy-option-bg-yellow:#FFD94D; /* requested yellow bg */
+      --energy-option-text:#0a2b5f; /* dark blue letters */
+      --energy-option-hover:#ffe08a;
+      --energy-option-border:#e6c84d;
+    }
+    body{
+      font-family:Arial, sans-serif;
+      margin:0;
+      background:#f4f6f8;
+      min-height:100vh;
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+    }
+    header{
+      text-align:center;
+      padding:1.2rem 0 0.6rem 0;
+      width:100%;
+      max-width:1100px;
+    }
+    h1{ color:#2c3e50; margin:0; font-size:1.4rem; }
+    main{
+      width:100%;
+      max-width:950px;
+      margin:1.2rem;
+      background:white;
+      padding:2rem;
+      border-radius:8px;
+      box-shadow:0 2px 5px var(--card-shadow);
+      flex-grow:1;
+      display:flex;
+      flex-direction:column;
+      justify-content:center;
+      align-items:center;
+      position:relative;
+      min-height:560px;
+      overflow:hidden;
+    }
+    .instruction{ font-size:1.05rem; margin-bottom:1rem; text-align:center; color:#34495e; }
+
+    .options, .monitor-subsystems { display:flex; gap:1.25rem; margin-bottom:1rem; flex-wrap:wrap; justify-content:center; align-items:center; width:100%; }
+    .monitor-subsystems{ max-width:600px; }
+
+    .option-button, .subsystem-button{
+      padding:0.9rem 1.6rem; font-size:1.05rem; border:none; border-radius:6px; cursor:pointer;
+      background-color:var(--primary); color:white; box-shadow:0 2px 6px rgba(0,0,0,0.14);
+      transition:background-color 0.22s, transform 0.12s; user-select:none; min-width:140px;
+    }
+    .option-button:hover, .subsystem-button:hover{ background-color:var(--primary-hover); transform:translateY(-2px); }
+
+    /* Energy options container (serialized, small buttons) */
+    .energy-options-container{ display:flex; flex-direction:column; gap:8px; margin-top:8px; align-items:flex-start; transition:all 240ms; }
+    .energy-option{
+      padding:6px 10px; font-size:0.95rem; border-radius:6px; background:var(--energy-option-bg-yellow);
+      color:var(--energy-option-text); border:1px solid var(--energy-option-border);
+      cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,0.08); transform-origin:left center;
+      min-width:120px; opacity:0; transform:translateY(-6px) scale(.98); pointer-events:none;
+    }
+    .energy-options-container.show .energy-option{ opacity:1; transform:translateY(0) scale(1); pointer-events:auto; }
+    .energy-option:hover{ background:var(--energy-option-hover); transform:translateX(6px) scale(1.02); }
+
+    /* sequential delays */
+    .energy-option:nth-child(1){ transition:all 260ms ease 40ms; }
+    .energy-option:nth-child(2){ transition:all 260ms ease 80ms; }
+    .energy-option:nth-child(3){ transition:all 260ms ease 120ms; }
+    .energy-option:nth-child(4){ transition:all 260ms ease 160ms; }
+    .energy-option:nth-child(5){ transition:all 260ms ease 200ms; }
+    .energy-option:nth-child(6){ transition:all 260ms ease 240ms; }
+    .energy-option:nth-child(7){ transition:all 260ms ease 280ms; }
+
+    .hidden{ display:none !important; }
+
+    .correction-section{ width:100%; display:flex; flex-direction:column; align-items:center; }
+
+    .pie-and-legend{ display:flex; align-items:center; gap:20px; margin-bottom:20px; flex-wrap:wrap; justify-content:center; }
+    canvas{ background-color:#ffffff; border-radius:8px; box-shadow:0 0 8px rgba(0,0,0,0.06); }
+
+    .legend{ display:flex; flex-direction:column; gap:10px; min-width:150px; }
+    .legend-item{ display:flex; align-items:center; gap:10px; font-size:1rem; user-select:none; }
+    .color-box{ width:18px; height:18px; border-radius:3px; }
+
+    /* back button inside main bottom-right */
+    #backButton{
+      position:absolute; bottom:18px; right:18px; width:46px; height:46px; border-radius:10px;
+      background-color:var(--primary); color:white; border:none; display:flex; align-items:center; justify-content:center;
+      box-shadow:0 4px 12px rgba(0,0,0,0.18); cursor:pointer; z-index:50; transition:transform .12s,background-color .12s; font-size:20px;
+    }
+    #backButton[aria-hidden="true"]{ display:none; }
+    #backButton:hover{ background-color:var(--primary-hover); transform:translateY(-3px); }
+
+    /* floating graph */
+    .floating-graph{
+      position:fixed; pointer-events:none; width:520px; height:260px; background:rgba(255,255,255,0.98);
+      border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,0.18); padding:8px; z-index:2000; display:flex; flex-direction:column; gap:6px;
+      opacity:0; transition:opacity 140ms;
+    }
+    .floating-graph.visible{ opacity:1; pointer-events:none; }
+    .floating-graph h4{ margin:0; font-size:0.98rem; padding-left:4px; }
+
+    /* transition helpers */
+    .fade-in{ animation:fadeIn 260ms ease forwards; }
+    .fade-out{ animation:fadeOut 200ms ease forwards; }
+    @keyframes fadeIn{ from{opacity:0; transform:translateY(6px);} to{opacity:1; transform:translateY(0);} }
+    @keyframes fadeOut{ from{opacity:1; transform:translateY(0);} to{opacity:0; transform:translateY(6px);} }
+
+    /* energy detail page */
+    #energyDetail{ width:100%; display:flex; flex-direction:column; align-items:center; gap:12px; }
+    .energy-chart-row{ width:100%; display:flex; gap:12px; justify-content:center; flex-wrap:wrap; }
+    .energy-card{ min-width:260px; width:100%; max-width:540px; background:#fff; border-radius:8px; padding:10px; box-shadow:0 8px 24px rgba(0,0,0,0.06); display:flex; flex-direction:column; gap:8px; align-items:center; }
+    .energy-card h3{ margin:0; } .energy-card small{ color:#666; }
+
+    /* advanced options panel */
+    #advancedPanel{ width:100%; display:flex; gap:12px; justify-content:center; margin-top:12px; flex-wrap:wrap; }
+    .adv-option{ padding:8px 12px; border-radius:8px; border:1px solid #d8d8d8; background:#fff; cursor:pointer; box-shadow:0 4px 12px rgba(0,0,0,0.04); }
+    .adv-option:hover{ transform:translateY(-3px); transition:transform .12s; }
+
+    /* fuel page */
+    #fuelPage{ width:100%; display:flex; flex-direction:column; gap:12px; align-items:center; padding:8px; }
+    .fuel-area{ display:flex; gap:24px; align-items:center; }
+    .drum{
+      width:160px; height:300px; border-radius:10px; background:transparent; position:relative; overflow:hidden; border:3px solid rgba(0,0,0,0.1);
+      display:flex; align-items:flex-end; justify-content:center;
+    }
+    .drum svg{ position:absolute; left:0; top:0; width:100%; height:100%; }
+
+    /* fuel level indicator (vertical bar) */
+    .fuel-indicator{ width:80px; height:300px; border-radius:8px; background:#f1f1f1; position:relative; overflow:hidden; box-shadow:0 6px 16px rgba(0,0,0,0.06); }
+    .fuel-fill{ position:absolute; left:0; bottom:0; width:100%; height:50%; background:lightgreen; transition:height 600ms ease; display:flex; align-items:center; justify-content:center; color:#033; font-weight:600; }
+    .fuel-labels{ display:flex; flex-direction:column; gap:6px; text-align:left; }
+
+    /* fuel chart row */
+    #fuelChartContainer{ width:100%; max-width:840px; margin-top:14px; display:flex; flex-direction:column; gap:8px; align-items:center; }
+
+    /* time range selector */
+    .time-select{ padding:6px 10px; border-radius:6px; border:1px solid #ccc; background:#fff; }
+
+    @media (max-width:720px){
+      .floating-graph{ width:360px; height:200px; }
+      .drum{ width:120px; height:220px; }
+      .fuel-indicator{ width:56px; height:220px; }
+      .energy-card{ max-width:100%; }
+    }
+  </style>
+</head>
+<body>
+  <header><h1>MGIT Power Monitoring and Correction System</h1></header>
+
+  <main>
+    <button id="backButton" aria-hidden="true" title="Go back (previous page)" onclick="goBack()">◀</button>
+
+    <div class="instruction" id="instructionText">Please choose any one option you are interested in.</div>
+
+    <div id="mainOptions" class="options fade-in" role="region" aria-label="Main options">
+      <button class="option-button" onclick="navigateToView('monitor')">Monitor System</button>
+      <button class="option-button" onclick="navigateToView('correction')">Correction System</button>
+    </div>
+
+    <!-- Monitor subsystems -->
+    <div id="monitorSubsystems" class="hidden" role="region" aria-label="Monitor subsystems">
+      <div class="monitor-subsystems">
+        <button class="subsystem-button" onclick="subsystemSelected('Voltage')">Voltage</button>
+        <button class="subsystem-button" onclick="subsystemSelected('Current')">Current</button>
+      </div>
+
+      <div class="monitor-subsystems">
+        <div style="display:flex; flex-direction:column; align-items:flex-start;">
+          <button id="energyButton" class="subsystem-button" onclick="toggleEnergyOptions()">Energy</button>
+
+          <div id="energyOptionsContainer" class="energy-options-container" aria-hidden="true">
+            <button class="energy-option" data-key="A">A</button>
+            <button class="energy-option" data-key="B">B</button>
+            <button class="energy-option" data-key="C">C</button>
+            <button class="energy-option" data-key="D">D</button>
+            <button class="energy-option" data-key="E">E</button>
+            <button class="energy-option" data-key="F">F</button>
+            <button class="energy-option" data-key="Total">Total Load</button>
+          </div>
+        </div>
+
+        <button id="advancedBtn" class="subsystem-button" onclick="showAdvancedOptions()">Advanced options</button>
+      </div>
+    </div>
+
+    <!-- Correction system -->
+    <div id="correctionSystem" class="correction-section hidden" aria-hidden="true" role="region" aria-label="Correction system">
+      <div id="typeOfLoadBlock" class="pie-and-legend">
+        <div>
+          <h3 style="text-align:center; margin:0 0 8px 0;">Type of Load</h3>
+          <canvas id="pieChart" width="300" height="300"></canvas>
+        </div>
+        <div class="legend" id="legendBlock">
+          <div class="legend-item"><div class="color-box" style="background-color:red;"></div>Resistive Load</div>
+          <div class="legend-item"><div class="color-box" style="background-color:var(--inductive-yellow);"></div>Inductive Load</div>
+          <div class="legend-item"><div class="color-box" style="background-color:blue;"></div>Capacitive Load</div>
+        </div>
+      </div>
+
+      <div style="width:100%; display:flex; justify-content:center;">
+        <canvas id="barGraph" width="500" height="250"></canvas>
+      </div>
+    </div>
+
+    <!-- Energy quick summary cards -->
+    <div id="energySubsystems" class="hidden" style="margin-top:12px; width:100%; display:flex; justify-content:center; gap:12px; flex-wrap:wrap;">
+      <div class="energy-sub-card" style="min-width:140px; padding:10px; border-radius:8px; box-shadow:0 4px 12px rgba(0,0,0,0.06); text-align:center; background:#fff7d6;">
+        <div style="font-weight:700; color:var(--energy-option-text);">Apparent Power</div>
+        <div style="color:#666; margin-top:6px;">VA</div>
+      </div>
+      <div class="energy-sub-card" style="min-width:140px; padding:10px; border-radius:8px; box-shadow:0 4px 12px rgba(0,0,0,0.06); text-align:center; background:#fff7d6;">
+        <div style="font-weight:700; color:var(--energy-option-text);">Active Power</div>
+        <div style="color:#666; margin-top:6px;">KW</div>
+      </div>
+      <div class="energy-sub-card" style="min-width:140px; padding:10px; border-radius:8px; box-shadow:0 4px 12px rgba(0,0,0,0.06); text-align:center; background:#fff7d6;">
+        <div style="font-weight:700; color:var(--energy-option-text);">Reactive Power</div>
+        <div style="color:#666; margin-top:6px;">KVAR</div>
+      </div>
+    </div>
+
+    <!-- Energy detail separate page (now shows 6 live charts) -->
+    <div id="energyDetail" class="hidden" role="region" aria-label="Energy detail">
+      <div style="display:flex; gap:8px; align-items:center;">
+        <strong id="energyDetailTitle">Block —</strong>
+        <small id="energyDetailSubtitle" style="color:#666; margin-left:8px;"></small>
+      </div>
+
+      <!-- Apparent / Active / Reactive -->
+      <div class="energy-chart-row">
+        <div class="energy-card">
+          <h3>Apparent Power</h3><small>VA</small>
+          <canvas id="apparentChart" width="480" height="180"></canvas>
+        </div>
+        <div class="energy-card">
+          <h3>Active Power</h3><small>KW</small>
+          <canvas id="activeChart" width="480" height="180"></canvas>
+        </div>
+      </div>
+
+      <div class="energy-chart-row">
+        <div class="energy-card">
+          <h3>Reactive Power</h3><small>KVAR</small>
+          <canvas id="reactiveChart" width="480" height="180"></canvas>
+        </div>
+        <div class="energy-card">
+          <h3>Voltage</h3><small>Volts (V)</small>
+          <canvas id="voltageChart" width="480" height="180"></canvas>
+        </div>
+      </div>
+
+      <div class="energy-chart-row">
+        <div class="energy-card">
+          <h3>Current</h3><small>Amps (A)</small>
+          <canvas id="currentChart" width="480" height="180"></canvas>
+        </div>
+        <div class="energy-card">
+          <h3>Power Factor</h3><small>PU</small>
+          <canvas id="pfChart" width="480" height="180"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Advanced options panel (shows when Advanced options clicked) -->
+    <div id="advancedPanel" class="hidden" role="region" aria-label="Advanced options panel" style="margin-top:12px;">
+      <div class="adv-option" onclick="openTHD()">Total Harmonic Distortion (THD)</div>
+      <div class="adv-option" onclick="openVRF()">Voltage Ripple Factor (VRF)</div>
+      <div class="adv-option" onclick="openGeneratorFuel()">Generator Fuel</div>
+    </div>
+
+    <!-- Generator Fuel page (separate) -->
+    <div id="fuelPage" class="hidden" role="region" aria-label="Generator fuel page">
+      <h2>Generator Fuel</h2>
+      <div class="fuel-area">
+        <div class="drum" aria-hidden="false">
+          <!-- SVG drum outline + wave mask -->
+          <svg viewBox="0 0 100 200" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <clipPath id="drumClip">
+                <rect x="0" y="0" width="100" height="200" rx="8" />
+              </clipPath>
+            </defs>
+            <!-- Drum border -->
+            <rect x="0" y="0" width="100" height="200" rx="8" fill="none" stroke="rgba(0,0,0,0.12)" stroke-width="2"/>
+            <!-- Wave group that will be translated up/down depending on level -->
+            <g id="waveGroup" clip-path="url(#drumClip)">
+              <!-- two waves to create motion -->
+              <path id="wave1" fill="lightgreen" opacity="0.85"></path>
+              <path id="wave2" fill="rgba(150,255,150,0.6)" opacity="0.7"></path>
+            </g>
+          </svg>
+        </div>
+
+        <div class="fuel-indicator" aria-hidden="false">
+          <div id="fuelFill" class="fuel-fill">50%</div>
+        </div>
+
+        <div class="fuel-labels">
+          <div><strong>Capacity</strong></div>
+          <div id="fuelPercent">—%</div>
+          <div id="fuelLitres">— / 200 L</div>
+        </div>
+      </div>
+
+      <!-- fuel consumption chart and controls -->
+      <div id="fuelChartContainer">
+        <div style="display:flex; gap:8px; align-items:center;">
+          <label for="timeRange">Range:</label>
+          <select id="timeRange" class="time-select" onchange="updateFuelConsumptionSample()">
+            <option value="daily">Daily</option>
+            <option value="days">Last 7 days</option>
+            <option value="months">Months</option>
+            <option value="years">Years</option>
+          </select>
+        </div>
+        <canvas id="fuelConsumptionChart" width="820" height="240"></canvas>
+      </div>
+    </div>
+
+  </main>
+
+  <footer>&copy; 2025 MGIT Energy Monitoring Project</footer>
+
+  <!-- floating graph -->
+  <div id="floatingGraph" class="floating-graph" style="display:none;">
+    <h4 id="floatingGraphTitle">—</h4>
+    <canvas id="floatingGraphCanvas" width="500" height="200"></canvas>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script>
+    // --- elements ---
+    const mainOptions = document.getElementById('mainOptions');
+    const monitorSubsystems = document.getElementById('monitorSubsystems');
+    const correctionSystem = document.getElementById('correctionSystem');
+    const backButton = document.getElementById('backButton');
+    const instructionText = document.getElementById('instructionText');
+
+    const typeOfLoadBlock = document.getElementById('typeOfLoadBlock');
+    const pieCanvas = document.getElementById('pieChart');
+    const barCanvas = document.getElementById('barGraph');
+
+    const energyButton = document.getElementById('energyButton');
+    const energyOptionsContainer = document.getElementById('energyOptionsContainer');
+    const energyOptions = Array.from(energyOptionsContainer.querySelectorAll('.energy-option'));
+    const energySubsystems = document.getElementById('energySubsystems');
+
+    const floatingGraph = document.getElementById('floatingGraph');
+    const floatingGraphTitle = document.getElementById('floatingGraphTitle');
+    const floatingCanvas = document.getElementById('floatingGraphCanvas');
+
+    const energyDetail = document.getElementById('energyDetail');
+    const energyDetailTitle = document.getElementById('energyDetailTitle');
+    const energyDetailSubtitle = document.getElementById('energyDetailSubtitle');
+    const apparentCanvas = document.getElementById('apparentChart');
+    const activeCanvas = document.getElementById('activeChart');
+    const reactiveCanvas = document.getElementById('reactiveChart');
+    const voltageCanvas = document.getElementById('voltageChart');
+    const currentCanvas = document.getElementById('currentChart');
+    const pfCanvas = document.getElementById('pfChart');
+
+    const advancedPanel = document.getElementById('advancedPanel');
+    const fuelPage = document.getElementById('fuelPage');
+    const fuelFill = document.getElementById('fuelFill');
+    const fuelPercent = document.getElementById('fuelPercent');
+    const fuelLitresLabel = document.getElementById('fuelLitres');
+    const wave1 = document.getElementById('wave1');
+    const wave2 = document.getElementById('wave2');
+    const waveGroup = document.getElementById('waveGroup');
+    const fuelCanvas = document.getElementById('fuelConsumptionChart');
+    const timeRangeSelect = document.getElementById('timeRange');
+
+    // --- chart instances ---
+    let pieChartInstance = null, barGraphInstance = null;
+    let floatingChart = null, floatingInterval = null;
+    let apparentChart = null, activeChart = null, reactiveChart = null, voltageChart = null, currentChart = null, pfChart = null;
+    let apparentInterval=null, activeInterval=null, reactiveInterval=null, voltageInterval=null, currentInterval=null, pfInterval=null;
+    let fuelConsumptionChart = null;
+    let fuelConsumptionInterval = null;
+
+    // --- page stack for back behavior ---
+    const pageStack = [];
+
+    // helper push/pop
+    function pushPage(id){
+      const last = pageStack.length ? pageStack[pageStack.length-1] : null;
+      if(last !== id) pageStack.push(id);
+      updateBackButtonVisibility();
+    }
+    function popPage(){ pageStack.pop(); updateBackButtonVisibility(); }
+    function updateBackButtonVisibility(){
+      if(pageStack.length <= 1) backButton.setAttribute('aria-hidden','true'); else backButton.setAttribute('aria-hidden','false');
+    }
+
+    // --- navigation & view switching ---
+    function switchView(fromEl, toEl, onComplete){
+      const doShow = ()=>{
+        [mainOptions, monitorSubsystems, correctionSystem, energyDetail, advancedPanel, fuelPage].forEach(el=>{ if(el && el !== toEl) el.classList.add('hidden'); });
+        if(toEl !== monitorSubsystems) hideEnergyOptions(false);
+        if(toEl !== monitorSubsystems) hideEnergySubsystems(false);
+        if(toEl){
+          toEl.classList.remove('hidden');
+          toEl.classList.remove('fade-out');
+          void toEl.offsetWidth;
+          toEl.classList.add('fade-in');
+        }
+        if(typeof onComplete === 'function') onComplete();
+      };
+      if(!fromEl){ doShow(); return; }
+      fromEl.classList.remove('fade-in'); fromEl.classList.add('fade-out');
+      const onAnimEnd = ()=>{
+        fromEl.classList.remove('fade-out');
+        fromEl.classList.add('hidden');
+        fromEl.removeEventListener('animationend', onAnimEnd);
+        doShow();
+      };
+      fromEl.addEventListener('animationend', onAnimEnd);
+      setTimeout(()=>{ if(!fromEl.classList.contains('hidden')) onAnimEnd(); }, 360);
+    }
+
+    function navigateToView(id){
+      if(id === 'main') showMainPage();
+      else if(id === 'monitor') showMonitorSubsystems();
+      else if(id === 'correction') showCorrectionSystem();
+    }
+
+    function showMainPage(push=true){
+      const from = findVisibleSection();
+      switchView(from, mainOptions, ()=>{
+        instructionText.textContent = 'Please choose any one option you are interested in.';
+        hideTypeOfLoad(); destroyCharts(); hideEnergyOptions(false); hideEnergySubsystems(false);
+        if(push) pushPage('main');
+      });
+    }
+
+    function showMonitorSubsystems(push=true){
+      const from = findVisibleSection();
+      switchView(from, monitorSubsystems, ()=>{
+        instructionText.textContent = 'Choose a monitor subsystem:';
+        hideTypeOfLoad(); destroyCharts();
+        if(push) pushPage('monitor');
+      });
+    }
+
+    function showCorrectionSystem(push=true){
+      const from = findVisibleSection();
+      switchView(from, correctionSystem, ()=>{
+        instructionText.textContent = 'Correction System Overview:';
+        showTypeOfLoad(); renderPieChart(); renderBarGraph();
+        if(push) pushPage('correction');
+      });
+    }
+
+    function showAdvancedOptions(push=true){
+      // show advanced panel in same Monitor view
+      advancedPanel.classList.remove('hidden');
+      advancedPanel.classList.add('fade-in');
+      pushPage('advanced:shown');
+    }
+
+    function openTHD(){ alert('THD selected — feature placeholder (no data yet).'); pushPage('advanced:THD'); }
+    function openVRF(){ alert('VRF selected — feature placeholder (no data yet).'); pushPage('advanced:VRF'); }
+
+    function openGeneratorFuel(){
+      // open fuelPage as a separate page
+      const from = findVisibleSection();
+      switchView(from, fuelPage, ()=>{
+        pushPage('advanced:generatorFuel');
+        initFuelPage(); // setup sample values and animation
+      });
+    }
+
+    function showSubsystemPage(name, push = true){ alert(name + ' selected'); if(push) pushPage('subsystem:' + name); }
+
+    function goBack(){
+      if(pageStack.length <= 1){ showMainPage(false); return; }
+      popPage();
+      const prev = pageStack[pageStack.length - 1] || 'main';
+      if(prev === 'main') showMainPage(false);
+      else if(prev === 'monitor') showMonitorSubsystems(false);
+      else if(prev === 'correction') showCorrectionSystem(false);
+      else if(prev && prev.startsWith('energyDetail:')) showMonitorSubsystems(false);
+      else if(prev && prev.startsWith('advanced:')) showMonitorSubsystems(false);
+      else if(prev && prev.startsWith('advanced:generatorFuel')) showMonitorSubsystems(false);
+      else showMainPage(false);
+    }
+
+    function findVisibleSection(){
+      if(!mainOptions.classList.contains('hidden')) return mainOptions;
+      if(!monitorSubsystems.classList.contains('hidden')) return monitorSubsystems;
+      if(!correctionSystem.classList.contains('hidden')) return correctionSystem;
+      if(!energyDetail.classList.contains('hidden')) return energyDetail;
+      if(!advancedPanel.classList.contains('hidden')) return advancedPanel;
+      if(!fuelPage.classList.contains('hidden')) return fuelPage;
+      return null;
+    }
+
+    // --- Type of load / charts management ---
+    function renderPieChart(){
+      showTypeOfLoad();
+      const indentColor = getComputedStyle(document.documentElement).getPropertyValue('--inductive-yellow').trim() || '#F7C300';
+      const data = { labels:['Resistive Load','Inductive Load','Capacitive Load'], datasets:[{ data:[30,45,25], backgroundColor:['red',indentColor,'blue'] }] };
+      const cfg = { type:'pie', data, options:{ responsive:false, plugins:{ legend:{display:false}} } };
+      try{ const ctx = pieCanvas.getContext('2d'); if(pieChartInstance) pieChartInstance.destroy(); pieChartInstance = new Chart(ctx,cfg); }catch(e){console.error(e)}
+    }
+    function renderBarGraph(){
+      const labels=['PF without bank','PF with bank']; const data={labels,datasets:[{label:'Power Factor',data:[0.75,0.95],backgroundColor:['#3498db','#2ecc71']}]};
+      const cfg={type:'bar',data,options:{responsive:false,scales:{y:{beginAtZero:true,max:1}},plugins:{legend:{display:false}}}};
+      try{ const ctx = barCanvas.getContext('2d'); if(barGraphInstance) barGraphInstance.destroy(); barGraphInstance=new Chart(ctx,cfg);}catch(e){console.error(e)}
+    }
+
+    function destroyCharts(){
+      if(pieChartInstance){ try{pieChartInstance.destroy();}catch(e){} pieChartInstance=null; }
+      if(barGraphInstance){ try{barGraphInstance.destroy();}catch(e){} barGraphInstance=null; }
+      clearFloatingGraph(); clearEnergyDetailCharts(); clearFuelChartInterval();
+    }
+
+    function hideTypeOfLoad(){ if(typeOfLoadBlock) typeOfLoadBlock.classList.add('hidden'); if(correctionSystem) correctionSystem.setAttribute('aria-hidden','true'); }
+    function showTypeOfLoad(){ if(typeOfLoadBlock) typeOfLoadBlock.classList.remove('hidden'); if(correctionSystem) correctionSystem.setAttribute('aria-hidden','false'); }
+
+    // --- ENERGY options logic ---
+    function toggleEnergyOptions(){
+      const shown = energyOptionsContainer.classList.contains('show');
+      if(shown) hideEnergyOptions(true); else showEnergyOptions(true);
+    }
+    function showEnergyOptions(pushHistory=true){
+      energyOptionsContainer.classList.add('show');
+      energyOptionsContainer.setAttribute('aria-hidden','false');
+      energyOptionsContainer.style.display='flex';
+      if(pushHistory) pushPage('energyOptions:shown');
+    }
+    function hideEnergyOptions(pushHistory=true){
+      energyOptionsContainer.classList.remove('show'); energyOptionsContainer.setAttribute('aria-hidden','true');
+      setTimeout(()=>{ if(!energyOptionsContainer.classList.contains('show')) energyOptionsContainer.style.display='none'; },320);
+      if(pushHistory){ const last = pageStack[pageStack.length-1]; if(last === 'energyOptions:shown') popPage(); }
+      clearFloatingGraph();
+    }
+    function showEnergySubsystemsFor(key, pushHistory=true){
+      energySubsystems.classList.remove('hidden');
+      if(pushHistory) pushPage('energyOption:' + key);
+    }
+    function hideEnergySubsystems(pushHistory=true){
+      energySubsystems.classList.add('hidden');
+      if(pushHistory){ const last = pageStack[pageStack.length-1]; if(last && last.startsWith('energyOption:')) popPage(); }
+    }
+
+    // --- Floating graph behavior with dwell-based persistence ---
+    // We'll record enter time per button and on leave compute dwell and keep floating graph visible for same dwell in ms.
+    const hoverState = new Map(); // key -> {enterTs, hideTimeout}
+
+    // attach events for energy options: click opens detail page, hover shows floating graph (live)
+    energyOptions.forEach(btn=>{
+      const key = btn.dataset.key;
+      btn.addEventListener('click', ()=> showEnergyDetail(key) );
+      btn.addEventListener('mouseenter', (e)=>{
+        // record start
+        hoverState.set(key, { enterTs: Date.now() });
+        // cancel any existing hide timeout
+        const st = hoverState.get(key);
+        if(st && st.hideTimeout) { clearTimeout(st.hideTimeout); st.hideTimeout = null; }
+        // show floating graph immediately
+        showFloatingGraphForKey(key, e.pageX, e.pageY);
+      });
+      btn.addEventListener('mousemove', (e)=> {
+        moveFloatingGraphTo(e.pageX, e.pageY);
+      });
+      btn.addEventListener('mouseleave', (e)=>{
+        // compute dwell
+        const st = hoverState.get(key);
+        let dwell = 1200; // default fallback
+        if(st && st.enterTs) {
+          dwell = Date.now() - st.enterTs;
+          if(dwell < 200) dwell = 200; // minimum visible
+          // allow a max to avoid very long (cap to 10s)
+          if(dwell > 20000) dwell = 20000;
+        }
+        // set hide timeout equal to dwell
+        const hideTimeout = setTimeout(()=> {
+          clearFloatingGraph();
+          const entry = hoverState.get(key);
+          if(entry) { entry.hideTimeout = null; entry.enterTs = null; }
+        }, dwell);
+        if(st) st.hideTimeout = hideTimeout;
+      });
+    });
+
+    // floating graph functions
+    function showFloatingGraphForKey(key, pageX, pageY){
+      moveFloatingGraphTo(pageX,pageY);
+      floatingGraphTitle.textContent = (key === 'Total') ? 'Total Load (preview)' : `Block ${key} (preview)`;
+      floatingGraph.style.display = 'flex';
+      setTimeout(()=> floatingGraph.classList.add('visible'), 12);
+      clearFloatingGraph(); // fresh
+
+      // create initial dataset
+      const ctx = floatingCanvas.getContext('2d');
+      const initialLabels = []; const initialData=[];
+      const now = new Date();
+      for(let i=6;i>0;i--){ const t = new Date(now.getTime() - i*1000); initialLabels.push(formatTime(t)); initialData.push(randSampleForKey(key)); }
+      const cfg = { type:'line', data:{ labels:initialLabels, datasets:[{ label:key, data:initialData, fill:false, tension:0.25 }] }, options:{ responsive:false, animation:false, scales:{ x:{ title:{display:true,text:'Time'} }, y:{ title:{display:true,text: (key==='Total'?'Total Load':key) } } }, plugins:{legend:{display:false}} } };
+      try { floatingChart = new Chart(ctx, cfg); } catch(e){ console.error(e); }
+
+      // update every second while visible
+      floatingInterval = setInterval(()=>{
+        if(!floatingChart) return;
+        const label = formatTime(new Date());
+        floatingChart.data.labels.push(label);
+        floatingChart.data.datasets[0].data.push(randSampleForKey(key));
+        if(floatingChart.data.labels.length>60){ floatingChart.data.labels.shift(); floatingChart.data.datasets[0].data.shift(); }
+        try{ floatingChart.update('none'); } catch(e){}
+      },1000);
+    }
+
+    function moveFloatingGraphTo(pageX, pageY){
+      const padding = 12; const w = floatingGraph.offsetWidth || 520; const h = floatingGraph.offsetHeight || 260;
+      let left = pageX + 18; let top = pageY + 18;
+      const vw = window.innerWidth;
+      if(left + w + padding > vw) left = pageX - w - 18;
+      const vh = window.innerHeight;
+      if(top + h + padding > vh) top = pageY - h - 18;
+      floatingGraph.style.left = left + 'px'; floatingGraph.style.top = top + 'px';
+    }
+
+    function clearFloatingGraph(){
+      try{ if(floatingInterval){ clearInterval(floatingInterval); floatingInterval = null; } if(floatingChart){ floatingChart.destroy(); floatingChart = null; } }catch(e){}
+      floatingGraph.classList.remove('visible');
+      setTimeout(()=>{ floatingGraph.style.display = 'none'; }, 160);
+    }
+
+    // --- Energy Detail: show separate page with 6 charts ---
+    function showEnergyDetail(key){
+      const from = findVisibleSection();
+      switchView(from, energyDetail, ()=>{
+        energyDetailTitle.textContent = (key === 'Total') ? 'Block Total Load' : `Block ${key}`;
+        energyDetailSubtitle.textContent = `Showing Apparent / Active / Reactive / Voltage / Current / PF for ${key}`;
+        hideEnergyOptions(false);
+        pushPage('energyDetail:' + key);
+        createEnergyDetailCharts(key);
+      });
+    }
+
+    function createEnergyDetailCharts(key){
+      clearEnergyDetailCharts();
+      const now = new Date(); const labels=[]; for(let i=12;i>0;i--){ labels.push(formatTime(new Date(now.getTime() - i*1000))); }
+
+      // create each chart with sample data
+      const appData = labels.map(()=> randSampleForKey(key) * 1.0);
+      const actData = labels.map(()=> randSampleForKey(key) * 0.6);
+      const reactData = labels.map(()=> randSampleForKey(key) * 0.4);
+      const voltData = labels.map(()=> randSampleVoltage(key));
+      const curData = labels.map(()=> randSampleCurrent(key));
+      const pfData = labels.map(()=> randSamplePF(key));
+
+      try{
+        apparentChart = new Chart(apparentCanvas.getContext('2d'), { type:'line', data:{ labels:[...labels], datasets:[{ label:'Apparent (VA)', data:[...appData], fill:false, tension:0.25 }] }, options:{ responsive:false, animation:false, scales:{ x:{ title:{display:true,text:'Time'} }, y:{ title:{display:true,text:'VA'} } }, plugins:{legend:{display:false}} } });
+      }catch(e){ console.error(e); }
+      try{
+        activeChart = new Chart(activeCanvas.getContext('2d'), { type:'line', data:{ labels:[...labels], datasets:[{ label:'Active (KW)', data:[...actData], fill:false, tension:0.25 }] }, options:{ responsive:false, animation:false, scales:{ x:{ title:{display:true,text:'Time'} }, y:{ title:{display:true,text:'KW'} } }, plugins:{legend:{display:false}} } });
+      }catch(e){ console.error(e); }
+      try{
+        reactiveChart = new Chart(reactiveCanvas.getContext('2d'), { type:'line', data:{ labels:[...labels], datasets:[{ label:'Reactive (KVAR)', data:[...reactData], fill:false, tension:0.25 }] }, options:{ responsive:false, animation:false, scales:{ x:{ title:{display:true,text:'Time'} }, y:{ title:{display:true,text:'KVAR'} } }, plugins:{legend:{display:false}} } });
+      }catch(e){ console.error(e); }
+      try{
+        voltageChart = new Chart(voltageCanvas.getContext('2d'), { type:'line', data:{ labels:[...labels], datasets:[{ label:'Voltage (V)', data:[...voltData], fill:false, tension:0.25 }] }, options:{ responsive:false, animation:false, scales:{ x:{ title:{display:true,text:'Time'} }, y:{ title:{display:true,text:'Volts (V)'} } }, plugins:{legend:{display:false}} } });
+      }catch(e){ console.error(e); }
+      try{
+        currentChart = new Chart(currentCanvas.getContext('2d'), { type:'line', data:{ labels:[...labels], datasets:[{ label:'Current (A)', data:[...curData], fill:false, tension:0.25 }] }, options:{ responsive:false, animation:false, scales:{ x:{ title:{display:true,text:'Time'} }, y:{ title:{display:true,text:'Amps (A)'} } }, plugins:{legend:{display:false}} } });
+      }catch(e){ console.error(e); }
+      try{
+        pfChart = new Chart(pfCanvas.getContext('2d'), { type:'line', data:{ labels:[...labels], datasets:[{ label:'Power Factor (pu)', data:[...pfData], fill:false, tension:0.25 }] }, options:{ responsive:false, animation:false, scales:{ x:{ title:{display:true,text:'Time'} }, y:{ title:{display:true,text:'PF'} } }, plugins:{legend:{display:false}} } });
+      }catch(e){ console.error(e); }
+
+      // start intervals for each chart - update every second
+      apparentInterval = setInterval(()=> updateEnergyChartPoint(apparentChart, key, 1.0, 'VA'), 1000);
+      activeInterval = setInterval(()=> updateEnergyChartPoint(activeChart, key, 0.6, 'KW'), 1000);
+      reactiveInterval = setInterval(()=> updateEnergyChartPoint(reactiveChart, key, 0.4, 'KVAR'), 1000);
+      voltageInterval = setInterval(()=> updateEnergyChartPoint(voltageChart, key, 1.0, 'V', randSampleVoltage), 1000);
+      currentInterval = setInterval(()=> updateEnergyChartPoint(currentChart, key, 1.0, 'A', randSampleCurrent), 1000);
+      pfInterval = setInterval(()=> updateEnergyChartPoint(pfChart, key, 1.0, 'PF', randSamplePF), 1000);
+    }
+
+    function updateEnergyChartPoint(chart, key, scale=1.0, unitText='Value', sampler=null){
+      if(!chart) return;
+      const label = formatTime(new Date());
+      const val = sampler ? sampler(key) : (randSampleForKey(key)*scale);
+      chart.data.labels.push(label);
+      chart.data.datasets[0].data.push(val);
+      if(chart.data.labels.length > 240){ chart.data.labels.shift(); chart.data.datasets[0].data.shift(); }
+      try{ chart.update('none'); }catch(e){}
+    }
+
+    function clearEnergyDetailCharts(){
+      [apparentInterval, activeInterval, reactiveInterval, voltageInterval, currentInterval, pfInterval].forEach(i=>{ if(i){ clearInterval(i); }});
+      apparentInterval=activeInterval=reactiveInterval=voltageInterval=currentInterval=pfInterval=null;
+      [apparentChart, activeChart, reactiveChart, voltageChart, currentChart, pfChart].forEach(c=>{ try{ if(c){ c.destroy(); } }catch(e){} });
+      apparentChart=activeChart=reactiveChart=voltageChart=currentChart=pfChart=null;
+    }
+
+    // --- sample random generators (you will replace with real data) ---
+    function randSampleForKey(key){
+      const base = (key==='Total')?500:(key==='A'?120:(key==='B'?140:(key==='C'?110:(key==='D'?160:(key==='E'?130:(key==='F'?125:100))))));
+      const jitter = (Math.random()-0.5)*base*0.08;
+      return Math.max(0, Math.round((base + jitter) * 100)/100);
+    }
+    function randSampleVoltage(key){
+      const base = (key==='Total')?400:(key==='A'?230:(key==='B'?235:(key==='C'?228:(key==='D'?240:(key==='E'?232:(key==='F'?229:230))))));
+      const jitter = (Math.random()-0.5)*6;
+      return Math.round((base + jitter)*100)/100;
+    }
+    function randSampleCurrent(key){
+      const base = (key==='Total')?100:(key==='A'?20:(key==='B'?22:(key==='C'?18:(key==='D'?24:(key==='E'?21:(key==='F'?19:20))))));
+      const jitter = (Math.random()-0.5)*2;
+      return Math.round((base + jitter)*100)/100;
+    }
+    function randSamplePF(key){
+      const base = (key==='Total')?0.92:(0.75 + Math.random()*0.2);
+      return Math.round(base*100)/100;
+    }
+
+    // --- FUEL page logic & animation ---
+    const FUEL_CAPACITY = 200; // litres
+    let currentFuelLitres = 150; // sample starting value (you can change)
+    let fuelWaveAnimHandle = null;
+    let fuelConsumptionSampleInterval = null;
+
+    function initFuelPage(){
+      // set initial visuals
+      updateFuelVisuals();
+      renderFuelWaves();
+      renderFuelConsumptionChart('daily');
+      pushPage('fuelPage');
+      // simulate consumption sample updates every 5s (for the sample chart only)
+      clearFuelChartInterval();
+      fuelConsumptionSampleInterval = setInterval(()=> generateFuelConsumptionSample(), 5000);
+    }
+
+    function updateFuelVisuals(){
+      const percent = Math.round((currentFuelLitres / FUEL_CAPACITY) * 100);
+      fuelFill.style.height = percent + '%';
+      fuelFill.textContent = percent + '%';
+      fuelPercent.textContent = percent + '%';
+      fuelLitresLabel.textContent = `${currentFuelLitres.toFixed(1)} / ${FUEL_CAPACITY} L`;
+      // color code
+      if(currentFuelLitres < 40){
+        fuelFill.style.background = '#ff6b6b'; // red
+        fuelFill.style.color = '#420000';
+        // alert admin (simulate)
+        notifyAdminLowFuel(currentFuelLitres);
+      } else if(currentFuelLitres >= 40 && currentFuelLitres <= 120){
+        fuelFill.style.background = '#F7C300'; // yellow
+        fuelFill.style.color = '#08324b';
+      } else {
+        fuelFill.style.background = '#9be89b'; // green
+        fuelFill.style.color = '#033a00';
+      }
+      // position the waves according to level: waveGroup translateY so that wave top aligns with fuel top
+      const drumHeight = 200; // matches SVG viewBox height
+      const levelRatio = currentFuelLitres / FUEL_CAPACITY;
+      const translateY = drumHeight * (1 - levelRatio) - 10; // adjust
+      waveGroup.setAttribute('transform', `translate(0, ${translateY})`);
+    }
+
+    function notifyAdminLowFuel(litres){
+      // simulated notification - you can replace with real POST later
+      const msg = `ALERT: Generator fuel low: ${litres.toFixed(1)} L (< 40 L). Notifying admin.`;
+      console.warn(msg);
+      // show a visible alert once
+      alert(msg);
+    }
+
+    function renderFuelWaves(){
+      // We'll create two sine-like paths for the waves and animate them by changing their d attributes cyclically.
+      // Pre-generate path string function:
+      function wavePath(amplitude, wavelength, phase=0){
+        const w = 100; const h = 200; const points = 80;
+        let path = `M 0 ${h} `;
+        path += `L 0 ${100} `; // baseline within clip - we will translate the group to position
+        // create simple cosine approximations using cubic curves
+        const step = w / points;
+        let d = '';
+        for(let x=0; x<=w; x+=step){
+          const xp = x;
+          const y = 100 + Math.sin((x / wavelength) + phase) * amplitude;
+          d += (x===0?`M ${xp} ${y}`:` L ${xp} ${y}`);
+        }
+        // close bottom
+        d += ` L ${w} 200 L 0 200 Z`;
+        return d;
+      }
+
+      // initial path values
+      wave1.setAttribute('d', wavePath(8, 18, 0));
+      wave2.setAttribute('d', wavePath(10, 24, 2));
+
+      // animate waves by updating path phase over time
+      if(fuelWaveAnimHandle) cancelAnimationFrame(fuelWaveAnimHandle);
+      let phase = 0;
+      function step(){
+        phase += 0.12;
+        wave1.setAttribute('d', wavePath(8, 18, phase));
+        wave2.setAttribute('d', wavePath(10, 24, phase + 1.5));
+        fuelWaveAnimHandle = requestAnimationFrame(step);
+      }
+      fuelWaveAnimHandle = requestAnimationFrame(step);
+    }
+
+    // fuel consumption sample & chart
+    function generateFuelConsumptionSample(){
+      // simulate consumption change and update visuals & chart sample
+      const consumptionThisPeriod = Math.random()*2 + 0.5; // litres consumed
+      currentFuelLitres = Math.max(0, currentFuelLitres - consumptionThisPeriod);
+      updateFuelVisuals();
+      // sample update fuel consumption chart dataset
+      // (we will update via updateFuelConsumptionSample which handles range)
+      updateFuelConsumptionSample();
+    }
+
+    function renderFuelConsumptionChart(range='daily'){
+      // produce sample labels and data by range
+      const { labels, data } = sampleFuelConsumptionData(range);
+      const cfg = { type:'bar', data:{ labels, datasets:[{ label:'Consumption (L)', data, backgroundColor:'#ff9f43' }] }, options:{ responsive:false, scales:{ x:{ title:{display:true, text:'Time'} }, y:{ title:{display:true, text:'Consumption (litres)'} } }, plugins:{legend:{display:false}} } };
+      try{ if(fuelConsumptionChart) fuelConsumptionChart.destroy(); fuelConsumptionChart = new Chart(fuelCanvas.getContext('2d'), cfg); } catch(e){ console.error(e); }
+    }
+
+    function updateFuelConsumptionSample(){
+      const range = timeRangeSelect.value || 'daily';
+      renderFuelConsumptionChart(range);
+    }
+
+    function clearFuelChartInterval(){ if(fuelConsumptionSampleInterval){ clearInterval(fuelConsumptionSampleInterval); fuelConsumptionSampleInterval=null; } }
+
+    function sampleFuelConsumptionData(range){
+      // return sample data for the chosen range (labels + values)
+      if(range === 'daily'){
+        // show hours (last 24 hours but sample 12 points)
+        const labels = []; const data=[];
+        const now = new Date();
+        for(let i=11;i>=0;i--){
+          const t = new Date(now.getTime() - i*60*60*1000);
+          labels.push(`${String(t.getHours()).padStart(2,'0')}:00`);
+          data.push(Math.round((Math.random()*5 + 1)*10)/10);
+        }
+        return { labels, data };
+      } else if(range === 'days'){
+        const labels=[]; const data=[];
+        for(let i=6;i>=0;i--){
+          const d = new Date(); d.setDate(d.getDate() - i);
+          labels.push(`${d.getDate()}/${d.getMonth()+1}`);
+          data.push(Math.round((Math.random()*40 + 10)*10)/10);
+        }
+        return { labels, data };
+      } else if(range === 'months'){
+        const labels=[]; const data=[];
+        const monthNames=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        const now = new Date();
+        for(let i=5;i>=0;i--){
+          const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
+          labels.push(monthNames[d.getMonth()]);
+          data.push(Math.round((Math.random()*400 + 100)*10)/10);
+        }
+        return { labels, data };
+      } else { // years
+        const labels=[]; const data=[];
+        const now = new Date();
+        for(let i=5;i>=0;i--){
+          labels.push(String(now.getFullYear()-i));
+          data.push(Math.round((Math.random()*5000 + 800)*10)/10);
+        }
+        return { labels, data };
+      }
+    }
+
+    // --- Advanced options: THD / VRF placeholders handled above ---
+
+    // --- initialize behavior ---
+    function init(){
+      showMainPage(true);
+      energyOptionsContainer.style.display = 'none';
+      // apply yellow/dark-blue style to the energy-option elements text (already via css variables)
+    }
+    init();
+
+    // attach click handlers for energyOptions for quick show of subsystems (if you want)
+    energyOptions.forEach(btn=>{
+      btn.addEventListener('click', ()=> showEnergySubsystemsFor(btn.dataset.key));
+    });
+
+    // --- utility functions ---
+    function formatTime(d){
+      const hh = String(d.getHours()).padStart(2,'0');
+      const mm = String(d.getMinutes()).padStart(2,'0');
+      const ss = String(d.getSeconds()).padStart(2,'0');
+      return `${hh}:${mm}:${ss}`;
+    }
+
+    // --- beforeunload cleanup ---
+    window.addEventListener('beforeunload', ()=>{
+      clearFloatingGraph(); clearEnergyDetailCharts(); clearFuelChartInterval();
+      if(fuelWaveAnimHandle) cancelAnimationFrame(fuelWaveAnimHandle);
+    });
+
+  </script>
+</body>
+</html>
